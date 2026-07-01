@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>my_teaser_ros</name>
+  <version>1.0.0</version>
+  <description>
+    TEASER++ 鲁棒点云配准 ROS1 封装。
+    实现完整的 TEASER++ 算法管线：
+    FPFH 特征提取 → FLANN 特征匹配 → TIM 计算 →
+    TLS 尺度估计 → 贪心最大团内点选择 → GNC-TLS 旋转估计 →
+    TLS 平移估计。
+  </description>
+  <maintainer email="user@example.com">User</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <depend>roscpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>pcl_ros</depend>
+  <depend>pcl_conversions</depend>
+  <depend>libpcl-all-dev</depend>
+  <depend>eigen</depend>
+  <depend>libflann-dev</depend>
+
+  <build_depend>message_generation</build_depend>
+  <exec_depend>message_runtime</exec_depend>
+</package>

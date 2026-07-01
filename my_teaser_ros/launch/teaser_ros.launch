@@ -1,0 +1,213 @@
+<launch>
+  <!--
+    ============================================================================
+    TEASER++ ROS 节点启动文件
+    ============================================================================
+
+    功能说明：
+      启动 my_teaser_ros 包中的 teaser_ros_node 节点，用于对两帧 3D 点云进行
+      鲁棒配准。配准管线如下：
+        1. FPFH 特征提取（快速点特征直方图）
+        2. FLANN KD-tree 双向最近邻匹配
+        3. 交叉检查 + 三元组距离约束过滤
+        4. TIM（平移不变测量）计算
+        5. TLS 尺度估计（或跳过，假设 scale=1）
+        6. k-core 分解 + 贪心最大团内点选择
+        7. GNC-TLS 旋转估计
+        8. TLS 分量级平移估计
+
+    使用流程：
+        1. roslaunch my_teaser_ros teaser_ros.launch
+        2. 向 /source_cloud 和 /target_cloud 话题发布 sensor_msgs::PointCloud2
+        3. 调用 /trigger_registration 服务触发配准
+        4. 订阅 /transform 话题获取配准结果（geometry_msgs::TransformStamped）
+        5. 订阅 /inlier_markers 话题可视化内点/外点
+
+    坐标系说明：
+        - frame_id         : 全局坐标系（默认 "map"）
+        - source_frame_id  : 源点云坐标系（默认 "source"）
+        - target_frame_id  : 目标点云坐标系（默认 "target"）
+        配准结果以 source→map 的 TF 变换发布
+    ============================================================================
+  -->
+
+  <node name="teaser_ros" pkg="my_teaser_ros" type="teaser_ros_node" output="screen">
+
+    <!-- ===================================================================== -->
+    <!--  一、TEASER++ 算法核心参数                                             -->
+    <!-- ===================================================================== -->
+
+    <!--
+      noise_bound（噪声边界 σ）
+        - 点云测量的标准差，单位：米
+        - 影响 TIM 尺度估计的容许误差和 GNC-TLS 的阈值
+        - 室内 LiDAR：0.005~0.02；室外 LiDAR：0.02~0.10
+        - 默认值：0.01
+    -->
+    <param name="noise_bound" value="0.01" />
+
+    <!--
+      cbar2（c̄²，最大允许残差平方比）
+        - 控制内点判定的宽松程度
+        - 残差 > c̄² * σ² 的测量将被视为外点
+        - 增大该值 → 更多点被视为内点（更宽松）
+        - 默认值：1.0
+    -->
+    <param name="cbar2" value="1.0" />
+
+    <!--
+      estimate_scaling（是否估计尺度因子）
+        - true  : 使用 TLS 估计最优尺度 s，适用于源/目标点云尺度不同的场景
+        - false : 假设 s=1，仅做平移+旋转配准（刚性变换）
+        - 默认值：true
+    -->
+    <param name="estimate_scaling" value="true" />
+
+    <!--
+      rotation_gnc_factor（GNC μ 更新因子）
+        - Graduated Non-Convexity 中每轮迭代 μ 的放大倍数
+        - μ 越大 → TLS 权重函数越"硬"（更接近硬阈值）
+        - 增大该值 → 收敛更快但可能陷入局部最优
+        - 默认值：1.4
+    -->
+    <param name="rotation_gnc_factor" value="1.4" />
+
+    <!--
+      rotation_max_iterations（GNC 旋转估计最大迭代次数）
+        - GNC-TLS 主循环的最大迭代轮数
+        - 达到此值前通常会因 cost 收敛而提前退出
+        - 默认值：100
+    -->
+    <param name="rotation_max_iterations" value="100" />
+
+    <!--
+      rotation_cost_threshold（GNC 收敛阈值）
+        - 相邻两次迭代代价变化小于此值时判定为收敛
+        - 默认值：0.000001（1e-6）
+    -->
+    <param name="rotation_cost_threshold" value="0.000001" />
+
+    <!-- ===================================================================== -->
+    <!--  二、FPFH 特征提取参数                                                 -->
+    <!-- ===================================================================== -->
+
+    <!--
+      normal_search_radius（法线估计搜索半径）
+        - kd-tree 半径搜索的范围，单位：米
+        - 应大于等于点云的平均采样密度
+        - 过小 → 法线噪声大；过大 → 法线过于平滑丢失细节
+        - 默认值：0.03
+    -->
+    <param name="normal_search_radius" value="0.03" />
+
+    <!--
+      fpfh_search_radius（FPFH 特征搜索半径）
+        - FPFH 描述子计算的邻域半径，单位：米
+        - 应 >= normal_search_radius
+        - 更大半径 → 描述子更具区分力但计算更慢
+        - 默认值：0.05
+    -->
+    <param name="fpfh_search_radius" value="0.05" />
+
+    <!-- ===================================================================== -->
+    <!--  三、特征匹配参数                                                     -->
+    <!-- ===================================================================== -->
+
+    <!--
+      use_absolute_scale（使用绝对尺度）
+        - true  : 不做尺度归一化，点云以原始坐标参与匹配
+        - false : 将点云缩放到单位球（最大距离归一化为 1）
+        - 通常设为 true，由 TEASER 在后续步骤中估计尺度
+        - 默认值：true
+    -->
+    <param name="use_absolute_scale" value="true" />
+
+    <!--
+      use_crosscheck（启用交叉检查）
+        - true  : 仅保留双向均互为最近邻的匹配对
+        - false : 保留所有单向最近邻匹配
+        - 交叉检查可大幅减少误匹配，推荐开启
+        - 默认值：true
+    -->
+    <param name="use_crosscheck" value="true" />
+
+    <!--
+      use_tuple_test（启用三元组距离约束）
+        - true  : 随机采样三对匹配点，验证源/目标三角形边长一致性
+        - 三元组测试进一步剔除不满足刚性约束的匹配
+        - 计算量大（ncorr * 100 次随机试验），点云较多时可能较慢
+        - 默认值：true
+    -->
+    <param name="use_tuple_test" value="true" />
+
+    <!--
+      tuple_scale（三元组容差因子）
+        - 边长一致性检查的容忍度：scale * li < lj < li / scale
+        - 越接近 1.0 越严格，外点剔除越激进
+        - 典型值：0.90~0.98
+        - 默认值：0.95
+    -->
+    <param name="tuple_scale" value="0.95" />
+
+    <!-- ===================================================================== -->
+    <!--  四、内点选择参数                                                     -->
+    <!-- ===================================================================== -->
+
+    <!--
+      inlier_selection_mode（内点选择模式）
+        - 0 = GREEDY_CLIQUE : k-core 分解 + 贪心最大团（推荐）
+             适用于大多数场景，可有效过滤 TIM 中外点主导的错误匹配
+        - 1 = NONE          : 不做最大团筛选，所有尺度内点直接参与旋转估计
+             适用于重叠率极高、外点很少的简单场景
+        - 默认值：0
+    -->
+    <param name="inlier_selection_mode" value="0" />
+
+    <!-- ===================================================================== -->
+    <!--  五、话题与服务配置                                                   -->
+    <!-- ===================================================================== -->
+
+    <!--
+      source_cloud_topic : 源点云话题名（待配准的点云）
+      target_cloud_topic : 目标点云话题名（参考点云）
+      支持 remap：可在 launch 文件中覆盖为实际话题名
+    -->
+    <param name="source_cloud_topic" value="/source_cloud" />
+    <param name="target_cloud_topic" value="/target_cloud" />
+
+    <!--
+      registration_service : 配准触发服务名
+      服务类型：my_teaser_ros::TriggerRegistration
+      请求为空，响应包含 scale / rotation / translation / inliers 等
+    -->
+    <param name="registration_service" value="/trigger_registration" />
+
+    <!-- ===================================================================== -->
+    <!--  六、TF 坐标系参数                                                    -->
+    <!-- ===================================================================== -->
+
+    <!--
+      frame_id : 全局/父坐标系名称
+        发布的 TF 变换中 header.frame_id 使用此值
+        默认值："map"
+    -->
+    <param name="frame_id" value="map" />
+
+    <!--
+      source_frame_id : 源点云坐标系名称
+        发布的 TF 变换中 child_frame_id 使用此值
+        变换含义：T_map_source，即源点云在 map 坐标系下的位姿
+        默认值："source"
+    -->
+    <param name="source_frame_id" value="source" />
+
+    <!--
+      target_frame_id : 目标点云坐标系名称
+        当前版本仅用于日志信息，不影响配准计算
+        默认值："target"
+    -->
+    <param name="target_frame_id" value="target" />
+
+  </node>
+
+</launch>

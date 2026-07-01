@@ -1,0 +1,12 @@
+# TEASER++ 配准触发服务
+# 调用此服务以触发一次配准（使用最近收到的 source/target 点云）
+---
+# 响应
+bool success                # 配准是否成功
+float64 scale               # 估计的尺度因子
+float64[3] translation      # 估计的平移向量 [tx, ty, tz]
+float64[9] rotation         # 估计的旋转矩阵（3x3 行主序）
+int32 num_inliers           # 内点数量
+int32 num_correspondences   # 总对应点数量
+float64 duration_sec        # 计算耗时（秒）
+string message              # 附加状态信息
